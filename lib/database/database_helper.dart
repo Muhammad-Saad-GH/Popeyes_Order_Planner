@@ -1,0 +1,99 @@
+import 'package:path/path.dart';
+import 'package:sqflite/sqflite.dart';
+
+import '../models/food_item.dart';
+import 'seed_data.dart';
+
+/// Single access point for the app's SQLite database.
+/// Uses a singleton so the whole app shares one open connection.
+class DatabaseHelper {
+  DatabaseHelper._internal();
+
+  static final DatabaseHelper instance = DatabaseHelper._internal();
+
+  static const String _databaseName = 'popeyes_order_planner.db';
+  static const int _databaseVersion = 1;
+
+  static const String foodItemsTable = 'food_items';
+  static const String orderPlansTable = 'order_plans';
+  static const String orderPlanItemsTable = 'order_plan_items';
+
+  Database? _database;
+
+  /// Returns the open database, opening it on first use.
+  Future<Database> get database async {
+    _database ??= await _openDatabase();
+    return _database!;
+  }
+
+  /// Opens the database file, creating and seeding it if it doesn't exist yet.
+  Future<Database> _openDatabase() async {
+    final String path = join(await getDatabasesPath(), _databaseName);
+    return openDatabase(
+      path,
+      version: _databaseVersion,
+      onConfigure: _onConfigure,
+      onCreate: _onCreate,
+    );
+  }
+
+  /// SQLite has foreign keys off by default, so turn them on for every connection.
+  Future<void> _onConfigure(Database db) async {
+    await db.execute('PRAGMA foreign_keys = ON');
+  }
+
+  /// Runs only once, on a fresh install: creates all tables and seeds the menu.
+  Future<void> _onCreate(Database db, int version) async {
+    await db.execute('''
+      CREATE TABLE $foodItemsTable (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        name TEXT NOT NULL,
+        cost REAL NOT NULL
+      )
+    ''');
+
+    // plan_date is stored as yyyy-MM-dd text so sorting by it sorts by date.
+    await db.execute('''
+      CREATE TABLE $orderPlansTable (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        plan_date TEXT NOT NULL UNIQUE,
+        target_cost REAL NOT NULL
+      )
+    ''');
+
+    // Each row is one selected item in a plan. The item's name and cost are copied
+    // in so a saved plan stays accurate even if the menu item is edited or deleted.
+    await db.execute('''
+      CREATE TABLE $orderPlanItemsTable (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        plan_id INTEGER NOT NULL,
+        food_item_id INTEGER,
+        item_name TEXT NOT NULL,
+        item_cost REAL NOT NULL,
+        FOREIGN KEY (plan_id) REFERENCES $orderPlansTable (id) ON DELETE CASCADE,
+        FOREIGN KEY (food_item_id) REFERENCES $foodItemsTable (id) ON DELETE SET NULL
+      )
+    ''');
+
+    await _seedFoodItems(db);
+  }
+
+  /// Inserts the default Popeyes menu in a single batch.
+  Future<void> _seedFoodItems(Database db) async {
+    final Batch batch = db.batch();
+    for (final FoodItem item in seedFoodItems) {
+      batch.insert(foodItemsTable, item.toMap());
+    }
+    await batch.commit(noResult: true);
+  }
+
+  /// Returns every food item, sorted alphabetically by name.
+  Future<List<FoodItem>> getFoodItems() async {
+    final Database db = await database;
+    final List<Map<String, Object?>> rows = await db.query(
+      foodItemsTable,
+      orderBy: 'name COLLATE NOCASE',
+    );
+    return rows.map(FoodItem.fromMap).toList();
+  }
+}
