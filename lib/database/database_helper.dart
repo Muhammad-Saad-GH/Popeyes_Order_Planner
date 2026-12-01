@@ -211,4 +211,27 @@ class DatabaseHelper {
     );
     return rows.map(OrderPlanItem.fromMap).toList();
   }
+
+  /// Updates a plan's date and target cost and replaces its items, all in one
+  /// transaction so the plan is never left with a partial set of items.
+  Future<void> updateOrderPlan(OrderPlan plan) async {
+    final Database db = await database;
+    await db.transaction((txn) async {
+      await txn.update(
+        orderPlansTable,
+        plan.toMap(),
+        where: 'id = ?',
+        whereArgs: [plan.id],
+      );
+      await txn.delete(orderPlanItemsTable, where: 'plan_id = ?', whereArgs: [plan.id]);
+      await _insertPlanItems(txn, plan.id!, plan.items);
+    });
+  }
+
+  /// Deletes a plan by id. Its rows in order_plan_items are removed
+  /// automatically by the ON DELETE CASCADE foreign key.
+  Future<int> deleteOrderPlan(int id) async {
+    final Database db = await database;
+    return db.delete(orderPlansTable, where: 'id = ?', whereArgs: [id]);
+  }
 }

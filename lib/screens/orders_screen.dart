@@ -4,7 +4,9 @@ import '../database/database_helper.dart';
 import '../models/order_plan.dart';
 import '../theme/app_theme.dart';
 import '../utils/formatters.dart';
+import '../widgets/confirm_dialog.dart'; // Delete confirmation
 import '../widgets/order_plan_card.dart';
+import 'planner_screen.dart'; // Reused in edit mode
 
 /// Shows saved order plans: a search for the plan on a given date,
 /// and a list of every plan ordered by date, newest first.
@@ -32,6 +34,64 @@ class _OrdersScreenState extends State<OrdersScreen> {
     final Future<List<OrderPlan>> plansFuture = DatabaseHelper.instance.getOrderPlans();
     setState(() => _plansFuture = plansFuture);
     await plansFuture;
+  }
+
+  /// Reloads the plan list and re-runs the current date search, if any,
+  /// so both show the latest data after a plan is edited or deleted.
+  Future<void> _reloadAfterChange() async {
+    final DateTime? searchDate = _searchDate;
+    final OrderPlan? updatedResult = searchDate == null
+        ? null
+        : await DatabaseHelper.instance.getOrderPlanByDate(searchDate);
+    if (!mounted) {
+      return;
+    }
+    setState(() {
+      _plansFuture = DatabaseHelper.instance.getOrderPlans();
+      _searchResult = updatedResult;
+    });
+  }
+
+  /// Shows a short message at the bottom of the screen.
+  void _showMessage(String message) {
+    ScaffoldMessenger.of(context)
+      ..hideCurrentSnackBar()
+      ..showSnackBar(SnackBar(content: Text(message)));
+  }
+
+  /// Opens the planner in edit mode for this plan and reloads if it was updated.
+  Future<void> _editPlan(OrderPlan plan) async {
+    final bool? updated = await Navigator.of(context).push<bool>(
+      MaterialPageRoute(
+        builder: (_) => Scaffold(
+          appBar: AppBar(title: const Text('Edit Order Plan')),
+          body: PlannerScreen(existingPlan: plan),
+        ),
+      ),
+    );
+    if (updated != true || !mounted) {
+      return;
+    }
+    await _reloadAfterChange();
+    _showMessage('Order plan updated.');
+  }
+
+  /// Asks for confirmation, then deletes the plan and reloads the list.
+  Future<void> _deletePlan(OrderPlan plan) async {
+    final bool confirmed = await showConfirmDialog(
+      context,
+      title: 'Delete Order Plan',
+      message: 'Delete the order plan for ${formatDisplayDate(plan.date)}?',
+    );
+    if (!confirmed) {
+      return;
+    }
+    await DatabaseHelper.instance.deleteOrderPlan(plan.id!);
+    if (!mounted) {
+      return;
+    }
+    await _reloadAfterChange();
+    _showMessage('Order plan deleted.');
   }
 
   /// Lets the user pick a date, then looks up the plan saved for that date.
@@ -134,6 +194,8 @@ class _OrdersScreenState extends State<OrdersScreen> {
                   key: ValueKey('search-${searchResult.id}'),
                   plan: searchResult,
                   initiallyExpanded: true,
+                  onEdit: () => _editPlan(searchResult), // Edit from the search result
+                  onDelete: () => _deletePlan(searchResult), // Delete from the search result
                 )
               else
                 Text(
@@ -172,7 +234,13 @@ class _OrdersScreenState extends State<OrdersScreen> {
     }
     // Keys keep each card's expanded state tied to its plan when the list reloads.
     return [
-      for (final OrderPlan plan in plans) OrderPlanCard(key: ValueKey(plan.id), plan: plan),
+      for (final OrderPlan plan in plans)
+        OrderPlanCard(
+          key: ValueKey(plan.id),
+          plan: plan,
+          onEdit: () => _editPlan(plan), // Opens the planner in edit mode
+          onDelete: () => _deletePlan(plan), // Confirms, then deletes
+        ),
     ];
   }
 }

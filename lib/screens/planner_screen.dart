@@ -8,8 +8,11 @@ import '../utils/formatters.dart';
 
 /// Lets the user set a target cost per day, pick a date and select food items.
 /// The total of the selected items is never allowed to go over the target cost.
+/// When [existingPlan] is given, the screen edits that plan instead of creating a new one.
 class PlannerScreen extends StatefulWidget {
-  const PlannerScreen({super.key});
+  const PlannerScreen({super.key, this.existingPlan});
+
+  final OrderPlan? existingPlan;
 
   @override
   State<PlannerScreen> createState() => _PlannerScreenState();
@@ -24,9 +27,13 @@ class _PlannerScreenState extends State<PlannerScreen> {
   bool _isLoading = true;
   bool _isSaving = false; // Disables the save button while a save is running
 
+  /// True when this screen was opened to edit a saved plan.
+  bool get _isEditing => widget.existingPlan != null;
+
   @override
   void initState() {
     super.initState();
+    _fillFromExistingPlan(); // Edit mode: start with the plan's target cost and date
     _loadFoodItems();
   }
 
@@ -34,6 +41,16 @@ class _PlannerScreenState extends State<PlannerScreen> {
   void dispose() {
     _targetCostController.dispose();
     super.dispose();
+  }
+
+  /// In edit mode, copies the plan's target cost and date into the form.
+  void _fillFromExistingPlan() {
+    final OrderPlan? plan = widget.existingPlan;
+    if (plan == null) {
+      return;
+    }
+    _targetCostController.text = plan.targetCost.toStringAsFixed(2);
+    _selectedDate = plan.date;
   }
 
   /// Loads the current menu from the database for the selection list.
@@ -45,7 +62,24 @@ class _PlannerScreenState extends State<PlannerScreen> {
     setState(() {
       _foodItems = items;
       _isLoading = false;
+      _preselectExistingPlanItems(items); // Edit mode: tick the plan's current items
     });
+  }
+
+  /// In edit mode, ticks the plan's items that are still on the menu.
+  /// Items deleted from the menu since the plan was saved can't be re-selected.
+  void _preselectExistingPlanItems(List<FoodItem> menuItems) {
+    final OrderPlan? plan = widget.existingPlan;
+    if (plan == null) {
+      return;
+    }
+    final Set<int?> menuItemIds = menuItems.map((item) => item.id).toSet();
+    for (final OrderPlanItem planItem in plan.items) {
+      final int? foodItemId = planItem.foodItemId;
+      if (foodItemId != null && menuItemIds.contains(foodItemId)) {
+        _selectedItemIds.add(foodItemId);
+      }
+    }
   }
 
   /// Converts dollars to whole cents so comparisons avoid floating point errors.
@@ -131,7 +165,8 @@ class _PlannerScreenState extends State<PlannerScreen> {
     setState(() => _selectedItemIds.add(item.id!));
   }
 
-  /// Saves the selected items with the chosen date and target cost as a new plan.
+  /// Saves the selected items with the chosen date and target cost. Creates a new plan,
+  /// or in edit mode updates the existing plan and closes the screen.
   /// Only one plan is allowed per date, so an existing date is rejected with a message.
   Future<void> _saveOrderPlan() async {
     final double? target = _targetCost;
@@ -141,7 +176,10 @@ class _PlannerScreenState extends State<PlannerScreen> {
 
     setState(() => _isSaving = true);
 
-    final bool dateTaken = await DatabaseHelper.instance.isPlanDateTaken(_selectedDate);
+    final bool dateTaken = await DatabaseHelper.instance.isPlanDateTaken(
+      _selectedDate,
+      excludePlanId: widget.existingPlan?.id,
+    );
     if (!mounted) {
       return;
     }
@@ -156,6 +194,7 @@ class _PlannerScreenState extends State<PlannerScreen> {
     }
 
     final OrderPlan plan = OrderPlan(
+      id: widget.existingPlan?.id,
       date: _selectedDate,
       targetCost: target,
       items: _foodItems
@@ -163,6 +202,17 @@ class _PlannerScreenState extends State<PlannerScreen> {
           .map(OrderPlanItem.fromFoodItem)
           .toList(),
     );
+
+    // Edit mode: update the plan and return true so the Orders screen reloads.
+    if (_isEditing) {
+      await DatabaseHelper.instance.updateOrderPlan(plan);
+      if (!mounted) {
+        return;
+      }
+      Navigator.of(context).pop(true);
+      return;
+    }
+
     await DatabaseHelper.instance.insertOrderPlan(plan);
     if (!mounted) {
       return;
@@ -299,6 +349,7 @@ class _PlannerScreenState extends State<PlannerScreen> {
 
   /// Full-width save button, disabled until the plan is valid.
   Widget _buildSaveBar() {
+    final String action = _isEditing ? 'Update' : 'Save'; // Button wording depends on mode
     return Padding(
       padding: const EdgeInsets.all(12),
       child: SizedBox(
@@ -306,7 +357,7 @@ class _PlannerScreenState extends State<PlannerScreen> {
         child: ElevatedButton.icon(
           onPressed: _canSave ? _saveOrderPlan : null,
           icon: const Icon(Icons.save),
-          label: Text('Save Order Plan (${_selectedItemIds.length} items)'),
+          label: Text('$action Order Plan (${_selectedItemIds.length} items)'),
         ),
       ),
     );
