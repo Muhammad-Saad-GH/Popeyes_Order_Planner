@@ -1,6 +1,7 @@
 import 'package:material_ui/material_ui.dart';
 
 import 'menu_screen.dart'; // Menu tab content
+import 'planner_screen.dart'; // Planner tab content
 
 /// Main screen with bottom navigation between the Menu, Planner and Orders sections.
 class HomeScreen extends StatefulWidget {
@@ -31,7 +32,7 @@ class _HomeScreenState extends State<HomeScreen> {
         ),
         title: Text(_titles[_selectedIndex]),
       ),
-      body: _selectedIndex == 0 ? const MenuScreen() : _ComingSoonPage(sectionName: _titles[_selectedIndex]), // Menu tab now reads from the database
+      body: switch (_selectedIndex) { 0 => const MenuScreen(), 1 => const PlannerScreen(), _ => _ComingSoonPage(sectionName: _titles[_selectedIndex]) }, // Picks the screen for the selected tab
       bottomNavigationBar: NavigationBar(
         selectedIndex: _selectedIndex,
         onDestinationSelected: (index) => setState(() => _selectedIndex = index),
