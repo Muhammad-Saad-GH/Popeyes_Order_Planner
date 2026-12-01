@@ -2,6 +2,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../database/database_helper.dart';
 import '../models/food_item.dart';
+import '../models/order_plan.dart'; // Used to build the plan being saved
 import '../theme/app_theme.dart';
 import '../utils/formatters.dart';
 
@@ -21,6 +22,7 @@ class _PlannerScreenState extends State<PlannerScreen> {
   List<FoodItem> _foodItems = [];
   DateTime _selectedDate = DateUtils.dateOnly(DateTime.now());
   bool _isLoading = true;
+  bool _isSaving = false; // Disables the save button while a save is running
 
   @override
   void initState() {
@@ -70,6 +72,11 @@ class _PlannerScreenState extends State<PlannerScreen> {
   bool get _isOverTarget {
     final double? target = _targetCost;
     return target != null && _toCents(_totalCost) > _toCents(target);
+  }
+
+  /// A plan can be saved only with a valid target, at least one item, and a total within the target.
+  bool get _canSave {
+    return _targetCost != null && _selectedItemIds.isNotEmpty && !_isOverTarget && !_isSaving;
   }
 
   /// Shows a message at the bottom of the screen, replacing any current one.
@@ -124,6 +131,50 @@ class _PlannerScreenState extends State<PlannerScreen> {
     setState(() => _selectedItemIds.add(item.id!));
   }
 
+  /// Saves the selected items with the chosen date and target cost as a new plan.
+  /// Only one plan is allowed per date, so an existing date is rejected with a message.
+  Future<void> _saveOrderPlan() async {
+    final double? target = _targetCost;
+    if (target == null) {
+      return;
+    }
+
+    setState(() => _isSaving = true);
+
+    final bool dateTaken = await DatabaseHelper.instance.isPlanDateTaken(_selectedDate);
+    if (!mounted) {
+      return;
+    }
+    if (dateTaken) {
+      setState(() => _isSaving = false);
+      _showMessage(
+        'A plan already exists for ${formatDisplayDate(_selectedDate)}. '
+            'Pick another date or edit that plan in the Orders tab.',
+        isError: true,
+      );
+      return;
+    }
+
+    final OrderPlan plan = OrderPlan(
+      date: _selectedDate,
+      targetCost: target,
+      items: _foodItems
+          .where((item) => _selectedItemIds.contains(item.id))
+          .map(OrderPlanItem.fromFoodItem)
+          .toList(),
+    );
+    await DatabaseHelper.instance.insertOrderPlan(plan);
+    if (!mounted) {
+      return;
+    }
+
+    setState(() {
+      _selectedItemIds.clear();
+      _isSaving = false;
+    });
+    _showMessage('Order plan saved for ${formatDisplayDate(plan.date)}.');
+  }
+
   @override
   Widget build(BuildContext context) {
     if (_isLoading) {
@@ -135,6 +186,7 @@ class _PlannerScreenState extends State<PlannerScreen> {
         _buildBudgetSummary(),
         const Divider(height: 1),
         Expanded(child: _buildItemList()),
+        _buildSaveBar(), // Save button pinned under the item list
       ],
     );
   }
@@ -242,6 +294,21 @@ class _PlannerScreenState extends State<PlannerScreen> {
           ),
         );
       },
+    );
+  }
+
+  /// Full-width save button, disabled until the plan is valid.
+  Widget _buildSaveBar() {
+    return Padding(
+      padding: const EdgeInsets.all(12),
+      child: SizedBox(
+        width: double.infinity,
+        child: ElevatedButton.icon(
+          onPressed: _canSave ? _saveOrderPlan : null,
+          icon: const Icon(Icons.save),
+          label: Text('Save Order Plan (${_selectedItemIds.length} items)'),
+        ),
+      ),
     );
   }
 }

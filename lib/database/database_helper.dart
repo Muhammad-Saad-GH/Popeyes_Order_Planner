@@ -2,6 +2,8 @@ import 'package:path/path.dart';
 import 'package:sqflite/sqflite.dart';
 
 import '../models/food_item.dart';
+import '../models/order_plan.dart'; // Order plan models
+import '../utils/formatters.dart'; // Date format used in the database
 import 'seed_data.dart';
 
 /// Single access point for the app's SQLite database.
@@ -118,5 +120,44 @@ class DatabaseHelper {
   Future<int> deleteFoodItem(int id) async {
     final Database db = await database;
     return db.delete(foodItemsTable, where: 'id = ?', whereArgs: [id]);
+  }
+
+  /// Returns true if a plan already uses this date, ignoring [excludePlanId]
+  /// so a plan being edited doesn't conflict with itself.
+  Future<bool> isPlanDateTaken(DateTime date, {int? excludePlanId}) async {
+    final Database db = await database;
+    final List<Map<String, Object?>> rows = await db.query(
+      orderPlansTable,
+      columns: ['id'],
+      where: excludePlanId == null ? 'plan_date = ?' : 'plan_date = ? AND id != ?',
+      whereArgs: excludePlanId == null
+          ? [toDatabaseDate(date)]
+          : [toDatabaseDate(date), excludePlanId],
+    );
+    return rows.isNotEmpty;
+  }
+
+  /// Saves a plan and all its items in one transaction, so a plan is never
+  /// stored without its items. Returns the new plan's id.
+  Future<int> insertOrderPlan(OrderPlan plan) async {
+    final Database db = await database;
+    return db.transaction((txn) async {
+      final int planId = await txn.insert(orderPlansTable, plan.toMap());
+      await _insertPlanItems(txn, planId, plan.items);
+      return planId;
+    });
+  }
+
+  /// Inserts each item of a plan as a row linked to the given plan id.
+  Future<void> _insertPlanItems(
+      DatabaseExecutor executor,
+      int planId,
+      List<OrderPlanItem> items,
+      ) async {
+    final Batch batch = executor.batch();
+    for (final OrderPlanItem item in items) {
+      batch.insert(orderPlanItemsTable, item.toMap(planId));
+    }
+    await batch.commit(noResult: true);
   }
 }
