@@ -1,17 +1,20 @@
-# popeyes_order_planner
+# Popeyes Order Planner
 
-A new Flutter project.
+A Flutter food ordering planner themed around Popeyes, built for SOFE 4640U Assignment 3.
 
-## Getting Started
+## Features
+- 24 Popeyes menu items seeded into a local SQLite database on first install
+- Add, edit and delete food items
+- Plan an order for a date within a daily target cost (selections that go over are blocked)
+- Save order plans, search them by date, and list them newest first
+- Edit and delete saved order plans
 
-This project is a starting point for a Flutter application.
+## Tech
+Flutter, Dart, sqflite, intl
 
-A few resources to get you started if this is your first Flutter project:
+## Run
+1. `flutter pub get`
+2. Start an Android emulator
+3. `flutter run`
 
-- [Learn Flutter](https://docs.flutter.dev/get-started/learn-flutter)
-- [Write your first Flutter app](https://docs.flutter.dev/get-started/codelab)
-- [Flutter learning resources](https://docs.flutter.dev/reference/learning-resources)
-
-For help getting started with Flutter development, view the
-[online documentation](https://docs.flutter.dev/), which offers tutorials,
-samples, guidance on mobile development, and a full API reference.
+Android only (sqflite does not support web or desktop).
