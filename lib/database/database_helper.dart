@@ -160,4 +160,55 @@ class DatabaseHelper {
     }
     await batch.commit(noResult: true);
   }
+
+  /// Returns every saved plan with its items, ordered by date with the newest first.
+  /// Items are loaded in one query and grouped by plan id instead of one query per plan.
+  Future<List<OrderPlan>> getOrderPlans() async {
+    final Database db = await database;
+    final List<Map<String, Object?>> planRows = await db.query(
+      orderPlansTable,
+      orderBy: 'plan_date DESC',
+    );
+    final List<Map<String, Object?>> itemRows = await db.query(
+      orderPlanItemsTable,
+      orderBy: 'id',
+    );
+
+    final Map<int, List<OrderPlanItem>> itemsByPlanId = {};
+    for (final Map<String, Object?> row in itemRows) {
+      itemsByPlanId.putIfAbsent(row['plan_id'] as int, () => []).add(OrderPlanItem.fromMap(row));
+    }
+
+    return planRows
+        .map((row) => OrderPlan.fromMap(row, itemsByPlanId[row['id'] as int] ?? []))
+        .toList();
+  }
+
+  /// Returns the plan saved for the given date, or null if there isn't one.
+  Future<OrderPlan?> getOrderPlanByDate(DateTime date) async {
+    final Database db = await database;
+    final List<Map<String, Object?>> planRows = await db.query(
+      orderPlansTable,
+      where: 'plan_date = ?',
+      whereArgs: [toDatabaseDate(date)],
+      limit: 1,
+    );
+    if (planRows.isEmpty) {
+      return null;
+    }
+    final Map<String, Object?> planRow = planRows.first;
+    final List<OrderPlanItem> items = await _getPlanItems(db, planRow['id'] as int);
+    return OrderPlan.fromMap(planRow, items);
+  }
+
+  /// Returns the items that belong to one plan, in the order they were added.
+  Future<List<OrderPlanItem>> _getPlanItems(DatabaseExecutor executor, int planId) async {
+    final List<Map<String, Object?>> rows = await executor.query(
+      orderPlanItemsTable,
+      where: 'plan_id = ?',
+      whereArgs: [planId],
+      orderBy: 'id',
+    );
+    return rows.map(OrderPlanItem.fromMap).toList();
+  }
 }
